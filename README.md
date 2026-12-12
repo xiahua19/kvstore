@@ -1,50 +1,52 @@
 # kvstore
 
-一个单机的 KV Store：热数据在内存里，冷数据在磁盘上。它把 Mooncake Store 在集群上使用的各层抽象——segment 与副本描述符、传输引擎、放置策略、分片对象表、租约与驱逐、磁盘存储后端——在单进程内各做了一个实现，层与层之间的接口按分布式实现的需要来定义。换成分布式时替换的是接口后面的实现，而不是上层的调用路径。
+[简体中文](README.zh-CN.md) | English
 
-- **零依赖**：只要求 C++23 的编译器和 CMake 3.20，不需要 RDMA 硬件或第三方库。
-- **接口**：C++ 库、命令行 benchmark，以及一个带网页控制台的 HTTP 服务。
-- **数据面**：值放在预先映射的内存里，由 buddy 分配器切分；读取可以零拷贝（`GetView`），也可以拷进调用方的缓冲区（`GetInto`）。
-- **冷热分层**：可选的磁盘层。每个对象在后台写一份到磁盘上的桶文件里，内存紧张时直接淘汰；读到只在磁盘上的 key 时再拷回内存。进程重启后，磁盘上的数据还在。
-- **可靠性手段**：多副本、租约、硬钉、LRU 与频率两种驱逐策略、可选的 CRC-32C 校验。
-- **可观测**：Prometheus 文本格式的指标，以及一个显示内存与磁盘占用、segment、对象和操作的控制台页面。
+A single-machine KV store: hot data in memory, cold data on disk. It implements, inside one process, each layer of abstraction that Mooncake Store uses across a cluster — segment and replica descriptors, transfer engine, placement policy, sharded object table, lease and eviction, disk storage backend — with the interfaces between layers defined the way a distributed implementation needs them. Going distributed means replacing the implementations behind the interfaces, not the call paths above them.
 
-## 目录结构
+- **Zero dependencies**: only a C++23 compiler and CMake 3.20 are required; no RDMA hardware or third-party libraries.
+- **Interfaces**: a C++ library, a command-line benchmark, and an HTTP service with a web console.
+- **Data plane**: values live in pre-mapped memory carved up by a buddy allocator; reads can be zero-copy (`GetView`) or copy into the caller's buffer (`GetInto`).
+- **Hot/cold tiering**: an optional disk tier. Every object gets one background copy written to a bucket file on disk, and is evicted outright when memory is tight; reading a key that exists only on disk copies it back into memory. Data on disk survives a process restart.
+- **Reliability mechanisms**: multiple replicas, leases, hard pin, two eviction policies (LRU and Frequency), and optional CRC-32C checksums.
+- **Observability**: metrics in Prometheus text format, plus a console page showing memory and disk usage, segments, objects, and operations.
+
+## Directory layout
 
 ```
 kvstore/
 ├── CMakeLists.txt
 ├── .clang-format / .clang-tidy
-├── include/kvstore/          库的公开头文件，每个组件一个
-│   ├── store.h               Store：Put / Get / Batch / Remove / Query / Read
-│   ├── segment.h             Segment、ReplicaDescriptor、SegmentRegistry
+├── include/kvstore/          public headers, one per component
+│   ├── store.h               Store: Put / Get / Batch / Remove / Query / Read
+│   ├── segment.h             Segment, ReplicaDescriptor, SegmentRegistry
 │   ├── allocator.h           BuddyAllocator
-│   ├── transfer_engine.h     TransferEngine 接口与 LocalTransferEngine
-│   ├── placement.h           PlacementPolicy 与 ReplicaAllocator
-│   ├── object_table.h        分片对象表，每个分片带 LRU 链表
+│   ├── transfer_engine.h     TransferEngine interface and LocalTransferEngine
+│   ├── placement.h           PlacementPolicy and ReplicaAllocator
+│   ├── object_table.h        sharded object table, one LRU list per shard
 │   ├── object_meta.h         ObjectMeta、Lease
-│   ├── evictor.h             Evictor：水位驱逐与 EvictBytes
-│   ├── storage_backend.h     StorageBackend：磁盘层，桶文件的追加、读回与整桶淘汰
-│   ├── eviction_policy.h     EvictionPolicy：LRU、Frequency
-│   ├── count_min_sketch.h    Frequency 策略用的 Count-Min Sketch
-│   ├── metrics.h             计数器、仪表、直方图与注册表
-│   ├── expected.h / error.h  Expected<T, E> 与 ErrorCode
-│   ├── http_server.h / json.h  HTTP 服务端与 JSON 读写
+│   ├── evictor.h             Evictor: watermark eviction and EvictBytes
+│   ├── storage_backend.h     StorageBackend: disk tier, append/read back/whole-bucket eviction
+│   ├── eviction_policy.h     EvictionPolicy: LRU, Frequency
+│   ├── count_min_sketch.h    Count-Min Sketch for the Frequency policy
+│   ├── metrics.h             counters, gauges, histograms and the registry
+│   ├── expected.h / error.h  Expected<T, E> and ErrorCode
+│   ├── http_server.h / json.h  HTTP server and JSON read/write
 │   └── hash.h / slice.h / sync.h / thread_pool.h / time.h / crc32c.h
-├── src/                      上述组件的实现
+├── src/                      implementations of the components above
 ├── apps/
-│   ├── kvstore_server.cpp    HTTP 服务与控制台
-│   └── kvstore_bench.cpp     基准测试程序
-├── web/                      控制台页面（index.html、app.js、style.css）
-├── scripts/bench.sh          运行基准矩阵并输出 Markdown 表格
-└── tests/                    单元测试
+│   ├── kvstore_server.cpp    HTTP service and console
+│   └── kvstore_bench.cpp     benchmark program
+├── web/                      console page (index.html, app.js, style.css)
+├── scripts/bench.sh          runs the benchmark matrix and prints a Markdown table
+└── tests/                    unit tests
 ```
 
-项目不依赖 Mooncake 的任何源文件，可以单独拷走编译。
+The project does not depend on any Mooncake source files; you can copy it out on its own and build it.
 
-## 构建
+## Build
 
-需要支持 C++23 的编译器（GCC 12 及以上或 Clang 17 及以上）。
+Requires a compiler with C++23 support (GCC 12+ or Clang 17+).
 
 ```bash
 cmake -S kvstore -B kvstore/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -52,11 +54,11 @@ ninja -C kvstore/build
 ./kvstore/build/bin/kvstore_tests
 ```
 
-`KVSTORE_BUILD_TESTS`、`KVSTORE_BUILD_BENCH`、`KVSTORE_BUILD_SERVER` 三个选项默认都是 `ON`，关掉任意一个可以缩短编译时间。构建会生成 `build/compile_commands.json`，供 clang-tidy 使用。
+The `KVSTORE_BUILD_TESTS`, `KVSTORE_BUILD_BENCH`, and `KVSTORE_BUILD_SERVER` options all default to `ON`; turning any of them off shortens build time. The build produces `build/compile_commands.json` for clang-tidy.
 
-## 快速上手
+## Quick start
 
-启动服务，内存 1 GiB，打开 <http://localhost:8080/>：
+Start the service with 1 GiB of memory and open <http://localhost:8080/>:
 
 ```bash
 ./kvstore/build/bin/kvstore_server --port 8080 --capacity 1GiB
@@ -65,22 +67,22 @@ ninja -C kvstore/build
 ```bash
 curl -X PUT --data-binary 'hello world' localhost:8080/api/kv/greeting
 curl localhost:8080/api/kv/greeting            # hello world
-curl localhost:8080/api/stats                  # 配置、占用和指标
+curl localhost:8080/api/stats                  # config, occupancy and metrics
 curl -X POST --data 1048576 localhost:8080/api/evict
 curl -X DELETE localhost:8080/api/kv/greeting
-curl localhost:8080/metrics                    # Prometheus 格式
+curl localhost:8080/metrics                    # Prometheus format
 ```
 
-加上 `--disk-path` 开启磁盘层，对象会同时写到这个目录里，服务重启后可以读回：
+Add `--disk-path` to enable the disk tier; objects are also written into that directory and can be read back after the service restarts:
 
 ```bash
 ./kvstore/build/bin/kvstore_server --port 8080 --capacity 1GiB --disk-path /tmp/kvstore-data
 curl -X PUT --data-binary 'hello world' localhost:8080/api/kv/greeting
-# 停掉服务，再用同样的参数启动，然后：
-curl localhost:8080/api/kv/greeting            # hello world，这次是从磁盘读回来的
+# stop the service, start it again with the same options, then:
+curl localhost:8080/api/kv/greeting            # hello world, this time read back from disk
 ```
 
-从 C++ 使用：
+Using it from C++:
 
 ```cpp
 #include "kvstore/store.h"
@@ -88,22 +90,22 @@ curl localhost:8080/api/kv/greeting            # hello world，这次是从磁�
 kvstore::StoreOptions options;
 options.capacity = size_t{1} << 30;
 options.segment_count = 2;
-options.disk_path = "/tmp/kvstore-data";  // 留空则只用内存
+options.disk_path = "/tmp/kvstore-data";  // empty means memory only
 auto store = kvstore::Store::Create(options);
 if (!store) {
-    // store.error() 说明内存为什么没有申请成功
+    // store.error() explains why memory could not be acquired
 }
 
 kvstore::PutOptions put;
-put.replica_count = 2;  // 需要至少两个 segment
+put.replica_count = 2;  // needs at least two segments
 store.value()->Put("key", std::string(4096, 'x'), put);
 
-// 零拷贝：视图在 keep_alive 释放前一直有效，即使对象被覆盖或驱逐。
+// Zero-copy: the view stays valid until keep_alive is released, even if the object is overwritten or evicted.
 auto view = store.value()->GetView("key");
 std::string_view value(static_cast<const char*>(view->value.data),
                        view->value.size);
 
-// 读的两半：先查副本位置，再从选中的副本读出。
+// The two halves of a read: query replica locations first, then read from the chosen replica.
 auto where = store.value()->Query("key");
 std::string buffer(where->meta->size, '\0');
 std::array<kvstore::MutableSlice, 1> into{kvstore::MutableSlice(
@@ -111,257 +113,257 @@ std::array<kvstore::MutableSlice, 1> into{kvstore::MutableSlice(
 store.value()->Read(where->replicas[0], into);
 ```
 
-所有可能失败的操作返回 `kvstore::Expected<T, kvstore::ErrorCode>`；`Store::Create` 返回的错误类型是 `std::string`，说明内存为什么没有申请成功。库不抛异常。
+Every operation that can fail returns `kvstore::Expected<T, kvstore::ErrorCode>`; the error type returned by `Store::Create` is `std::string`, explaining why memory could not be acquired. The library does not throw exceptions.
 
-## 架构
+## Architecture
 
-### 一次 Put 和一次 Get
+### A Put and a Get
 
 ```
 Put(key, value)
-  ObjectTable      找到旧对象（如有），准备在替换后释放它的副本
-  ReplicaAllocator 放置策略给 segment 排序，在每个选中的 segment 里分配一块
-  TransferEngine   Write：把值拷进每个副本
-  ObjectTable      发布新的元数据（大小、校验和、租约、LRU 位置），旧的副本随之释放
-  StorageBackend   磁盘线程在后台把值追加到桶文件，Put 不等它
+  ObjectTable      finds the old object (if any), prepares to release its replicas after replacement
+  ReplicaAllocator placement policy ranks segments, allocates a block in each chosen segment
+  TransferEngine   Write: copies the value into each replica
+  ObjectTable      publishes new metadata (size, checksum, lease, LRU position); old replicas are then released
+  StorageBackend   disk thread appends the value to a bucket file in the background; Put does not wait
 
 Get(key)
-  ObjectTable      查到元数据，刷新 LRU 位置和租约，计入命中或未命中
-  TransferEngine   Read：从第一个副本拷出（GetInto），或直接返回指向副本的视图（GetView）
-  StorageBackend   内存里没有而磁盘上有时：读出记录，拷回内存并发布，再按上面的路径返回
+  ObjectTable      looks up metadata, refreshes LRU position and lease, records a hit or miss
+  TransferEngine   Read: copies out of the first replica (GetInto), or returns a view of the replica (GetView)
+  StorageBackend   if not in memory but on disk: reads the record, copies back and publishes, then follows the path above
 ```
 
-### 与 Mooncake Store 的对应关系
+### Mapping to Mooncake Store
 
-| Mooncake Store | kvstore | 分布式时要替换的部分 |
+| Mooncake Store | kvstore | What to replace when going distributed |
 |---|---|---|
-| Segment、`ReplicaDescriptor`（mountpoint、segment id、offset、size） | 同名的 `Segment`、`ReplicaDescriptor` | `Segment` 背后改为远端注册的内存区域 |
-| Transfer Engine 的批量读写 | `TransferEngine` 接口，本地实现为进程内拷贝 | 用 RDMA 或 TCP 实现同一接口，`segment_id` 查出对端地址 |
-| 放置策略（随机、优先空闲率、优先本机） | `PlacementPolicy` 的三种实现 | `SegmentState` 的 `host_id` 改为真实的机器标识 |
-| 分片对象表 + 每分片 LRU | `ObjectTable`，默认 1024 个分片 | 元数据服务或分片所有者 |
-| 租约、硬钉、高/低水位驱逐 | `Lease`、`Evictor` | 同一套接口，由各节点分别执行 |
-| 本地盘上的存储后端：追加写的桶文件，按整桶淘汰 | `StorageBackend`，桶文件在本地目录下 | 桶文件放到本地 SSD、共享文件系统或对象存储上，接口不变 |
-| 分级存储：内存里的对象写到磁盘，被淘汰后从磁盘读回 | 对象表里的冷条目、磁盘线程、读时提升 | 每个节点管理自己的磁盘，回源由持有该 key 分片的节点执行 |
-| `EvictionPolicy::Decide` 返回要释放的副本下标 | 同名接口，LRU 与频率两种策略 | 无需改动 |
+| Segment, `ReplicaDescriptor` (mountpoint, segment id, offset, size) | `Segment` and `ReplicaDescriptor` with the same names | Behind `Segment`, use remotely registered memory regions instead |
+| Transfer Engine batch reads and writes | The `TransferEngine` interface, implemented locally as in-process copies | Implement the same interface with RDMA or TCP; look up the peer address from `segment_id` |
+| Placement policies (random, free-ratio-first, local-first) | Three implementations of `PlacementPolicy` | `SegmentState`'s `host_id` becomes a real machine identifier |
+| Sharded object table + per-shard LRU | `ObjectTable`, 1024 shards by default | A metadata service or shard owners |
+| Leases, hard pin, high/low watermark eviction | `Lease`, `Evictor` | The same interface, executed independently by each node |
+| Storage backend on local disks: append-only bucket files, eviction by whole bucket | `StorageBackend`, bucket files in a local directory | Put bucket files on local SSDs, a shared filesystem, or object storage; the interface is unchanged |
+| Tiered storage: objects in memory written to disk, read back from disk after eviction | Cold entries in the object table, the disk thread, promotion on read | Each node manages its own disks; read-through is performed by the node owning that key's shard |
+| `EvictionPolicy::Decide` returns the indices of replicas to release | Interface with the same name, two policies: LRU and Frequency | No change needed |
 
-## 关键设计
+## Key design
 
-### Segment 与副本描述符
+### Segments and replica descriptors
 
-一个 `Segment` 是一段连续的、在本进程里映射好的内存，由一个 buddy 分配器管理。`ReplicaDescriptor{segment_id, offset, size}` 说明一个副本在哪里。`Store` 上层只传递描述符，不传递指向 segment 内存的指针，这是替换传输方式的前提。
+A `Segment` is a contiguous region of memory mapped in this process, managed by one buddy allocator. `ReplicaDescriptor{segment_id, offset, size}` says where a replica lives. The `Store` layers above only pass descriptors around, never pointers into segment memory — this is the prerequisite for swapping out the transport mechanism.
 
-每个对象的各个副本放在不同的 `Segment` 里。`segment_count` 大于 1 时，总容量平均分配给它们；`replica_count` 超过 `segment_count` 的 Put 返回 `kNotEnoughSegments`。
+Each replica of an object lives in a different `Segment`. When `segment_count` is greater than 1, total capacity is divided evenly among them; a Put with `replica_count` exceeding `segment_count` returns `kNotEnoughSegments`.
 
-### 分区的 buddy 分配器
+### Partitioned buddy allocator
 
-`BuddyAllocator` 把每个 segment 切成大小约为 `zone_bytes` 的**分区（zone）**，每个分区是一棵独立的 buddy 树，带自己的自旋锁，线程之间只有在碰到同一个分区时才互相等待。
+`BuddyAllocator` splits each segment into **zones** of roughly `zone_bytes` each; every zone is an independent buddy tree with its own spinlock, so threads only wait on each other when they hit the same zone.
 
-- **线程亲和**：线程第一次分配时领到一个固定的起始分区，之后每次都从那里开始找，满了再轮到下一个分区。同一个线程的写入因此集中在少数分区上，减少了锁争用，也让 buddy 合并更加局部。
-- **元数据放在空闲块里**：每一层的空闲块用侵入式双向链表串起来，链表指针就写在空闲块自身的头 8 个字节里；每个树节点只用一个位记录是否空闲。一个 64 MiB、最小块 64 字节的分区因此需要 256 KiB 的元数据，约为分区大小的 1/256，放在堆上而不是 segment 里。
-- **合并后立即可用的最大块**：每个分区用位掩码记录哪些层还有空闲块，分配时取能够满足要求的最小一块，释放时沿 buddy 树向上合并。
-- **对象上限是一个分区**：分区之间不合并，所以**单个对象不能大于一个分区**（默认 64 MiB，见 `--zone-bytes`），超过时返回 `kObjectTooLarge`。每个 segment 的上限在 `StoreStats::segments[i].max_object_size` 和控制台里都能看到。
-- **取整**：值的大小向上取整到最小块（默认 64 字节）的 2 的幂倍数，所以 3000 字节的对象占用 4096 字节，`used_bytes` 统计的是取整后的占用。
+- **Thread affinity**: on its first allocation a thread is assigned a fixed starting zone, and every later allocation searches from there, moving on to the next zone only when it is full. A given thread's writes therefore concentrate on a few zones, reducing lock contention and making buddy coalescing more local.
+- **Metadata inside free blocks**: free blocks at each level are linked by an intrusive doubly linked list whose pointers are written into the first 8 bytes of the free block itself; each tree node uses just one bit to record whether it is free. A 64 MiB zone with a 64-byte minimum block therefore needs 256 KiB of metadata, about 1/256 of the zone size, allocated on the heap rather than inside the segment.
+- **Largest block available right after coalescing**: each zone uses a bitmask to record which levels still have free blocks; allocation takes the smallest block that satisfies the request, and release coalesces upward along the buddy tree.
+- **Object size cap is one zone**: zones do not coalesce with each other, so **a single object cannot exceed one zone** (64 MiB by default, see `--zone-bytes`); exceeding it returns `kObjectTooLarge`. Each segment's cap is visible in `StoreStats::segments[i].max_object_size` and in the console.
+- **Rounding up**: value sizes are rounded up to a power-of-two multiple of the minimum block (64 bytes by default), so a 3000-byte object occupies 4096 bytes, and `used_bytes` reports the rounded-up usage.
 
-分区的数量最多是 64 个。最后一个分区取剩余的全部空间，所以容量不是 `zone_bytes` 的整数倍时也不会有浪费。
+There can be at most 64 zones. The last zone takes all remaining space, so no capacity is wasted when it is not an integer multiple of `zone_bytes`.
 
-### 无锁的 segment 列表与放置策略
+### Lock-free segment list and placement policies
 
-segment 列表在运行期间不变。`SegmentRegistry` 用一个原子指针发布当前的列表快照，读取方不加锁；添加 segment 时新建一个列表并发布，旧列表留到最后一起释放。
+The segment list does not change while running. `SegmentRegistry` publishes the current list snapshot through an atomic pointer, so readers take no locks; adding a segment creates a new list and publishes it, and the old list is kept around to be freed in one go later.
 
-放置策略通过 `Rank(segments, request, rng, order)` 把 segment 的编号按优先级写进调用方提供的数组，不分配内存。排序用的 `SegmentState` 是 segment 状态的一个只读视图，只包含策略需要的字段（编号、`host_id`、容量、已用、单对象上限），由注册表一次性填入线程局部的缓冲区。
+A placement policy writes segment indices in priority order into a caller-provided array via `Rank(segments, request, rng, order)`, without allocating memory. The `SegmentState` used for ranking is a read-only view of segment state containing only the fields the policy needs (index, `host_id`, capacity, used, and per-object size cap), filled once by the registry into a thread-local buffer.
 
-| 策略 | 顺序 |
+| Policy | Order |
 |---|---|
-| `random` | 随机打乱 |
-| `free-ratio-first`（默认） | 空闲比例高的在前，相同时编号小的在前 |
-| `local-first` | `host_id` 等于本机的在前，组内按空闲比例排序 |
+| `random` | Random shuffle |
+| `free-ratio-first` (default) | Higher free ratio first, smaller index first on ties |
+| `local-first` | `host_id` equal to the local host first, then sorted by free ratio within each group |
 
-### 分片对象表
+### Sharded object table
 
-`ObjectTable` 是按 key 的哈希分片的哈希表，默认 1024 个分片，每个分片一把自旋锁，并维护自己那些对象的 LRU 链表。一次 Put 或 Get 只锁一个分片。LRU 顺序是每个分片内部的顺序，所以全局的驱逐顺序在各分片之间是近似的；测试里把分片数设为 1 来得到确定的全局顺序。
+`ObjectTable` is a hash table sharded by the key's hash, with 1024 shards by default, one spinlock per shard, and its own LRU list for the objects belonging to that shard. A single Put or Get locks only one shard. LRU order is local to each shard, so the global eviction order is approximate across shards; tests set the shard count to 1 to get a deterministic global order.
 
-元数据 `ObjectMeta` 持有每个副本的 `BufferHandle`，对象被覆盖或驱逐时释放句柄，内存随之回到分配器。正在被读取的值由 `ObjectView::keep_alive` 保活：它持有句柄的一个引用，对象从表里移除以后，这块内存在最后一个引用消失之前不会被重新分配。
+Metadata `ObjectMeta` holds a `BufferHandle` for each replica; when an object is overwritten or evicted the handles are released and the memory returns to the allocator. A value being read is kept alive by `ObjectView::keep_alive`: it holds a reference to the handle, so after the object is removed from the table that memory is not reallocated until the last reference disappears.
 
-### 租约、硬钉与驱逐
+### Leases, hard pin, and eviction
 
-- **硬钉**（`PutOptions::hard_pin`、`SetHardPin`）：对象永远不会被驱逐，`Remove` 返回 `kObjectPinned`，直到解除钉住。
-- **租约**（`lease_ttl_ms`，默认 0 即关闭）：每次 Put 和每次读都把对象的租期延长到"现在 + TTL"。租期未到的对象不会被驱逐。
-- **后台驱逐**：每 100 ms 检查一次，Put 因内存不足而失败时也会立即唤醒它；已用内存超过高水位（默认 90%）时开始释放，降到低水位（默认 80%）为止。
-- **写入时同步驱逐**：segment 已满时，Put 先同步驱逐至少能放下这个对象的空间，再重试一次分配；仍然不够则返回 `kNoMemory`，同时唤醒后台驱逐。
-- **`EvictBytes(n)`**：立即尝试释放 n 字节，返回释放了多少、跳过了多少租约未到或被钉住的对象。已有一次驱逐在进行时返回空的报告。
+- **Hard pin** (`PutOptions::hard_pin`, `SetHardPin`): the object is never evicted and `Remove` returns `kObjectPinned`, until it is unpinned.
+- **Lease**（`lease_ttl_ms`, default 0 = off）: every Put and every read extends the object's lease to "now + TTL". Objects whose lease has not expired are not evicted.
+- **Background eviction**: checks every 100 ms, and is also woken immediately when a Put fails for lack of memory; it starts releasing when used memory exceeds the high watermark (90% by default) and stops when it drops to the low watermark (80% by default).
+- **Synchronous eviction on write**: when a segment is full, Put first synchronously evicts at least enough space for the object, then retries the allocation once; if there is still not enough it returns `kNoMemory` and wakes background eviction at the same time.
+- **`EvictBytes(n)`**: immediately tries to release n bytes and returns how much was released and how many objects were skipped because their lease had not expired or they were pinned. Returns an empty report if an eviction is already in progress.
 
-驱逐时 `Evictor` 从 LRU 一端逐个取出对象，先跳过钉住和租约未到的，再问 `EvictionPolicy::Decide` 释放哪些副本：
+During eviction `Evictor` takes objects one by one from the LRU end, skips pinned objects and those with unexpired leases first, then asks `EvictionPolicy::Decide` which replicas to release:
 
-- **LRU**：释放对象的全部副本。
-- **Frequency**：用 Count-Min Sketch（4 行，每行 2^18 个计数器，计数会周期性减半以适应访问模式的变化）记录读取次数。被读过至少 4 次的 key 在第一轮被推迟，只有在第一轮释放不够时才在第二轮释放。
+- **LRU**: release all replicas of the object.
+- **Frequency**: uses a Count-Min Sketch (4 rows, 2^18 counters per row, counts halved periodically to adapt to changes in access patterns) to record read counts. Keys that have been read at least 4 times are deferred in the first pass and released only in a second pass if the first pass did not free enough.
 
-### 磁盘层（冷热分层）
+### Disk tier (hot/cold tiering)
 
-设置了 `disk_path` 之后，每个对象在 Put 之后由一个后台线程写一份到磁盘上，内存里的副本被淘汰时，磁盘上的那份留着。一个 key 因此有三种状态：只在内存里，内存和磁盘上各有一份，只在磁盘上。
+Once `disk_path` is set, a background thread writes one copy of every object to disk after its Put; when the in-memory replicas are evicted, the copy on disk remains. A key therefore has three states: memory only, one copy in memory and one on disk, disk only.
 
 ```
-Put ──► 内存里的副本 ──► 环形队列 ──► 磁盘线程 ──► 桶文件（追加写）
-            │ 内存不足，被淘汰
+Put ──► in-memory replicas ──► ring queue ──► disk thread ──► bucket file (append-only)
+            │ memory pressure, evicted
             ▼
-       只剩磁盘上的副本 ──Get──► 读回内存（提升），磁盘副本保留
+       disk-only replica ──Get──► read back into memory (promotion), disk copy is kept
 ```
 
-内存是热的一端，磁盘是冷的一端，调用方不需要指定对象放在哪一层。
+Memory is the hot end, disk the cold end; callers do not need to specify which tier an object goes into.
 
-**写入路径**
+**Write path**
 
-- **Put 不做 I/O**。Put 只把对象放进一个固定大小的环形队列（65536 项，开启磁盘层时一次分配好），记录由磁盘线程写入。Put 的延迟里因此没有磁盘，只有一次入队。
-- **入队之前先预留内存，不加锁**。等待写盘的值必须留在内存里，所以它们的字节数用一个原子计数器预留，上限是内存容量的 25%。超过上限的对象不排队，计入 `kvstore_offload_dropped_total`，它在被淘汰后就没有磁盘副本。这样 Put 永远不会因为磁盘慢而等待，也不会让等待写盘的值占满内存；代价是写入持续快于磁盘时，一部分对象没有磁盘副本。
-- **作废记录也交给磁盘线程**。覆盖或删除一个 key 时，它旧的磁盘记录必须作废，否则重启后旧值会回来。作废只是把记录头部的魔数改写 4 个字节，这件事和写记录走同一个队列，并且排在新记录之前。只有队列已满时，才由调用线程同步写。
-- **正常关闭时写完队列**。`Store` 析构时，磁盘线程把队列里剩下的记录全部写完才退出。进程被强行杀死时，队列里还没写的对象没有磁盘副本，它们若已从内存淘汰，重启后就是未命中。
+- **Put does no I/O**. Put only places the object into a fixed-size ring queue (65536 entries, allocated once when the disk tier is enabled); the disk thread writes the record. Put latency therefore includes no disk work, just one enqueue.
+- **Reserve memory before enqueueing, lock-free**. Values waiting to be written must stay in memory, so their byte count is reserved with an atomic counter, capped at 25% of memory capacity. Objects exceeding the cap are not queued and are counted in `kvstore_offload_dropped_total`; they have no disk copy once evicted. This way Put never waits for a slow disk, and values waiting to be written cannot fill up memory; the cost is that when writes persistently outpace the disk, some objects have no disk copy.
+- **Invalidation records also go to the disk thread**. When a key is overwritten or deleted, its old disk record must be invalidated, or the old value would come back after a restart. Invalidation is just rewriting 4 bytes of the magic number in the record header; it goes through the same queue as record writes and is ordered before the new record. Only when the queue is full does the calling thread write it synchronously.
+- **Drain the queue on clean shutdown**. On `Store` destruction, the disk thread writes out all remaining records in the queue before exiting. If the process is killed forcibly, objects not yet written from the queue have no disk copy, and if they were already evicted from memory they are misses after restart.
 
-**读取路径**
+**Read path**
 
-- 读到只在磁盘上的 key 时，调用线程读出记录并校验 CRC，在内存里分配副本、拷入，然后把它作为内存对象发布，这一步称为**提升**。磁盘副本不删，下次再被淘汰时不必重写。
-- 提升之后的读与普通读完全相同。读到的值与内存中的值一致，不会出现一半新一半旧的情况。
+- When reading a key that exists only on disk, the calling thread reads the record and verifies the CRC, allocates a replica in memory, copies the value in, and publishes it as an in-memory object; this step is called **promotion**. The disk copy is not deleted, so it does not need to be rewritten the next time the object is evicted.
+- Reads after promotion are identical to ordinary reads. The value read matches the in-memory value; you never see half new and half old.
 
-**一致性**
+**Consistency**
 
-- 对象表的每个分片里有一个冷索引（key 到磁盘位置的映射），与该分片的对象共用一把锁。
-- 覆盖或删除一个 key 时，它的冷条目立即删除。新值写到磁盘之前，这个 key 只存在于内存中；如果它在这段时间被淘汰，读是未命中，而不会读到旧值。
-- 一个对象在写盘的过程中被覆盖或删除，磁盘线程写完后发现它已经不是当前的对象，就把刚写的记录作废。只是被淘汰的对象不受影响，仍然得到它的磁盘副本。
+- Each shard of the object table has a cold index (a mapping from key to disk location), sharing the shard's lock with its objects.
+- When a key is overwritten or deleted, its cold entry is removed immediately. Before the new value reaches disk, the key exists only in memory; if it is evicted during that window, the read is a miss rather than the old value.
+- If an object is overwritten or deleted while it is being written to disk, the disk thread notices after finishing the write that it is no longer the current object and invalidates the record it just wrote. An object that was merely evicted is unaffected and still gets its disk copy.
 
-**重启恢复**
+**Restart recovery**
 
-- 启动时扫描目录下的全部桶文件，重建冷索引。同一个 key 有多条记录时，后写的生效：记录按照 Put 的顺序经过同一个队列到达磁盘，所以文件里的先后顺序就是写入顺序。
-- 写到一半的记录（进程在写入时崩溃）被截掉，带作废标记的记录被跳过。
-- 只有磁盘上的数据能保留下来，内存里还没有写盘的对象会丢失。
+- At startup all bucket files in the directory are scanned to rebuild the cold index. When there are multiple records for the same key, the later one wins: records pass through the same queue to disk in Put order, so file order is write order.
+- Partially written records (the process crashed during a write) are truncated, and records marked invalid are skipped.
+- Only data on disk survives; objects still in memory and not yet written to disk are lost.
 
-**磁盘空间**
+**Disk space**
 
-- 记录追加到桶文件里，一个桶写满后封口。记录的格式是 `[头部 20 字节][值][key]`，头部包含魔数、key 和值的长度、CRC-32C 和副本数。磁盘上的每条记录都带 CRC，与 `enable_checksum` 无关，读出时校验。
-- 磁盘用量超过高水位（默认 90%）时，按写入顺序淘汰最老的整桶，直到降到低水位（默认 80%）。正在写入的桶不会被淘汰。
-- 一条记录被作废后，它占用的空间要到整个桶被淘汰时才回收。因此作废和覆盖频繁时，磁盘层保存的有效数据会少于 `disk_used_bytes`。
-- 存储后端本身不保存 key 的索引，只负责按位置读写记录和按桶回收空间；key 的索引在对象表里。这是与 Mooncake Store 的 bucket storage backend 相同的划分方式。
+- Records are appended to bucket files and a bucket is sealed once full. The record format is `[20-byte header][value][key]`; the header contains the magic number, key and value lengths, CRC-32C, and replica count. Every record on disk carries a CRC regardless of `enable_checksum`, verified on read.
+- When disk usage exceeds the high watermark (90% by default), the oldest whole buckets are evicted in write order until usage drops to the low watermark (80% by default). The bucket currently being written is never evicted.
+- Space occupied by an invalidated record is reclaimed only when the whole bucket is evicted. With frequent invalidations and overwrites, the disk tier therefore holds less live data than `disk_used_bytes` suggests.
+- The storage backend itself keeps no key index; it only reads and writes records by location and reclaims space by bucket. The key index lives in the object table. This is the same division of responsibility as Mooncake Store's bucket storage backend.
 
-### 传输引擎
+### Transfer engine
 
-`TransferEngine` 只有四个操作：`Write`、`Read`、`WriteBatch`、`ReadBatch`，参数是副本描述符和 `Slice` 列表，值可以是分散在多段内存里的。`LocalTransferEngine` 在进程内拷贝；批量操作的总字节数达到 8 MiB 且配置了多个传输线程时，由线程池并行拷贝。
+`TransferEngine` has only four operations: `Write`, `Read`, `WriteBatch`, `ReadBatch`, taking replica descriptors and lists of `Slice`s, so a value can be scattered across multiple memory regions. `LocalTransferEngine` copies within the process; when the total byte count of a batch reaches 8 MiB and multiple transfer threads are configured, the thread pool copies in parallel.
 
-### 指标
+### Metrics
 
-指标在构造时向注册表登记，`/metrics` 输出 Prometheus 文本格式，`/api/stats` 的 `metrics` 字段输出同样的内容（JSON）。包括：Put/Get 的次数与耗时分布（直方图）、命中与未命中、读写的字节数、Remove 的次数、驱逐的次数、扫描和驱逐的对象数与字节数、校验失败数、各类错误的计数、当前的对象数、容量与占用字节数，以及服务端的 HTTP 请求总数。
+Metrics are registered with the registry at construction time; `/metrics` outputs Prometheus text format and the `metrics` field of `/api/stats` outputs the same content (JSON). They include: Put/Get counts and latency distributions (histograms), hits and misses, bytes read and written, Remove count, eviction count, numbers and bytes of objects scanned and evicted, checksum failures, counts of the various error types, the current object count, capacity and used bytes, and the server's total HTTP requests.
 
-磁盘层的指标：`kvstore_offload_total` 和 `kvstore_offload_bytes_total`（写到磁盘的对象数和值字节数）、`kvstore_offload_dropped_total`（没有写盘的对象数）、`kvstore_offload_superseded_total`（写盘前已被覆盖而作废的记录数）、`kvstore_offload_pending_objects`（等待写盘的对象数）、`kvstore_get_disk_hits_total`（从磁盘读回的次数）、`kvstore_disk_evicted_objects_total` 和 `kvstore_disk_evicted_bytes_total`（随桶淘汰而丢失的对象数和字节数）、`kvstore_disk_errors_total`（读写失败的次数），以及 `kvstore_disk_objects`、`kvstore_disk_used_bytes`、`kvstore_disk_capacity_bytes` 三个仪表。
+Disk tier metrics: `kvstore_offload_total` and `kvstore_offload_bytes_total` (objects written to disk and value bytes), `kvstore_offload_dropped_total` (objects not written to disk), `kvstore_offload_superseded_total` (records invalidated because they were overwritten before being written), `kvstore_offload_pending_objects` (objects waiting to be written), `kvstore_get_disk_hits_total` (number of read-backs from disk), `kvstore_disk_evicted_objects_total` and `kvstore_disk_evicted_bytes_total` (objects and bytes lost to bucket eviction), `kvstore_disk_errors_total` (read/write failures), and three gauges: `kvstore_disk_objects`, `kvstore_disk_used_bytes`, `kvstore_disk_capacity_bytes`.
 
-## 配置
+## Configuration
 
-### `kvstore_server` 的选项
+### `kvstore_server` options
 
-| 选项 | 默认值 | 说明 |
+| Option | Default | Description |
 |---|---|---|
-| `--port N` | 8080 | HTTP 端口 |
-| `--capacity SIZE` | 1GiB | 总内存，平均分给各个 segment |
-| `--segments N` | 1 | segment 数量，每个副本各占一个 |
-| `--zone-bytes SIZE` | 64MiB | 分配器分区的大小；单个对象不能超过它 |
-| `--min-block SIZE` | 64 | 最小分配块；值的大小向上取整到它的 2 的幂倍数 |
-| `--lease-ttl-ms N` | 0 | 读操作赋予的租期，0 表示不使用租约 |
-| `--eviction-policy NAME` | lru | `lru` 或 `frequency` |
-| `--placement NAME` | free-ratio-first | `random`、`free-ratio-first`、`local-first` |
-| `--high-watermark R` | 0.9 | 开始驱逐的占用比例 |
-| `--low-watermark R` | 0.8 | 停止驱逐的占用比例 |
-| `--transfer-threads N` | 4 | 大批量拷贝使用的线程数，1 表示不用线程池 |
-| `--checksum` | 关闭 | 写入时记录 CRC-32C，读取时校验 |
-| `--no-huge-pages` | 关闭 | 不申请 2 MiB 大页；申请不到时自动退回普通页 |
-| `--disk-path DIR` | 关闭 | 磁盘层的目录，不存在时创建。设置后每个对象在后台写一份到磁盘 |
-| `--disk-capacity SIZE` | 16GiB | 磁盘层可用的字节数，超过高水位后按桶淘汰 |
-| `--bucket-bytes SIZE` | 64MiB | 一个桶文件的大小。越大则打开的文件越少，淘汰越粗 |
-| `--disk-high-watermark RATIO` | 0.9 | 磁盘层开始淘汰的占用比例 |
-| `--disk-low-watermark RATIO` | 0.8 | 磁盘层停止淘汰的占用比例 |
+| `--port N` | 8080 | HTTP port |
+| `--capacity SIZE` | 1GiB | Total memory, divided evenly among segments |
+| `--segments N` | 1 | Number of segments; each replica occupies one |
+| `--zone-bytes SIZE` | 64MiB | Allocator zone size; a single object cannot exceed it |
+| `--min-block SIZE` | 64 | Minimum allocation block; value sizes are rounded up to a power-of-two multiple of it |
+| `--lease-ttl-ms N` | 0 | Lease granted by read operations; 0 means no leases |
+| `--eviction-policy NAME` | lru | `lru` or `frequency` |
+| `--placement NAME` | free-ratio-first | `random`, `free-ratio-first`, `local-first` |
+| `--high-watermark R` | 0.9 | Occupancy ratio at which eviction starts |
+| `--low-watermark R` | 0.8 | Occupancy ratio at which eviction stops |
+| `--transfer-threads N` | 4 | Threads used for large batch copies; 1 means no thread pool |
+| `--checksum` | off | Record CRC-32C on write, verify on read |
+| `--no-huge-pages` | off | Do not request 2 MiB huge pages; falls back to ordinary pages when unavailable |
+| `--disk-path DIR` | off | Directory for the disk tier, created if absent. When set, every object gets one background copy written to disk |
+| `--disk-capacity SIZE` | 16GiB | Bytes available to the disk tier; buckets are evicted past the high watermark |
+| `--bucket-bytes SIZE` | 64MiB | Size of one bucket file. Larger means fewer open files and coarser eviction |
+| `--disk-high-watermark RATIO` | 0.9 | Disk-tier occupancy ratio at which eviction starts |
+| `--disk-low-watermark RATIO` | 0.8 | Disk-tier occupancy ratio at which eviction stops |
 
-`SIZE` 可以写字节数，也可以带 `K`、`M`、`G`、`T` 后缀（`KiB`、`MiB` 等都可以），按 2 的幂计算。
+`SIZE` can be a byte count or carry a `K`, `M`, `G`, `T` suffix (`KiB`, `MiB`, etc. also work), computed as powers of 2.
 
-通过 C++ 使用时，这些选项是 `kvstore::StoreOptions` 的字段，含义相同。另外有两个只在 `StoreOptions` 里提供的字段：`table_shard_count`（对象表分片数，默认 1024，须为 2 的幂且不为 0）和 `eviction_interval`（后台检查间隔，默认 100 ms）。
+When used through C++, these options are fields of `kvstore::StoreOptions` with the same meaning. Two more fields exist only in `StoreOptions`: `table_shard_count` (object table shard count, default 1024, must be a nonzero power of 2) and `eviction_interval` (background check interval, default 100 ms).
 
-**创建时的检查**：容量为 0、低水位不低于高水位、分片数为 0，或者单个 segment 的容量小于 16 字节时，`Store::Create` 失败并说明原因。低水位必须严格低于高水位，否则后台驱逐无法判断何时停止。设置了 `disk_path` 时，磁盘容量和桶大小必须大于 0，磁盘水位必须满足 0 < 低 < 高 ≤ 1，目录必须能创建或本来就是目录，否则同样创建失败。
+**Checks at creation time**: `Store::Create` fails with a reason if capacity is 0, the low watermark is not below the high watermark, the shard count is 0, or a single segment's capacity is less than 16 bytes. The low watermark must be strictly below the high watermark, otherwise background eviction cannot tell when to stop. With `disk_path` set, disk capacity and bucket size must be greater than 0, disk watermarks must satisfy 0 < low < high ≤ 1, and the directory must be creatable or already be a directory; otherwise creation fails as well.
 
-## HTTP 接口
+## HTTP API
 
-| 方法与路径 | 说明 |
+| Method and path | Description |
 |---|---|
-| `GET /` | 控制台页面 |
-| `GET /api/stats` | 配置、占用、命中率和指标 |
-| `GET /api/objects?prefix=&limit=` | 对象列表，按 key 排序，默认最多 200 个 |
-| `PUT /api/kv/<key>` | 写入，请求体是值 |
-| `GET /api/kv/<key>` | 读取，响应体是值 |
-| `DELETE /api/kv/<key>` | 删除 |
-| `POST /api/evict` | 请求体是要释放的字节数，返回释放的结果 |
-| `GET /metrics` | Prometheus 文本格式 |
+| `GET /` | Console page |
+| `GET /api/stats` | Configuration, usage, hit rate, and metrics |
+| `GET /api/objects?prefix=&limit=` | Object list, sorted by key, at most 200 by default |
+| `PUT /api/kv/<key>` | Write; the request body is the value |
+| `GET /api/kv/<key>` | Read; the response body is the value |
+| `DELETE /api/kv/<key>` | Delete |
+| `POST /api/evict` | The request body is the number of bytes to release; returns the eviction result |
+| `GET /metrics` | Prometheus text format |
 
-错误码：键不存在 404，对象被钉住 409，内存不足 507，参数错误或 segment 不够 400，对象大于分区或缓冲区太小 413，校验和不符或磁盘读写失败 500。
+Error codes: 404 for a missing key, 409 for a pinned object, 507 for insufficient memory, 400 for a bad argument or not enough segments, 413 for an object larger than a zone or a buffer that is too small, 500 for a checksum mismatch or a disk read/write failure.
 
-`/api/stats` 里的磁盘层字段：`disk_objects`（磁盘上有副本的 key 数）、`disk_used_bytes`、`disk_capacity_bytes`、`disk_hits`（从磁盘读回的次数）、`disk_evicted_objects`（随桶淘汰而丢失的对象数）和 `offload_pending`（等待写盘的对象数）。磁盘层关闭时，前四项为 0。
+Disk-tier fields in `/api/stats`: `disk_objects` (keys with a replica on disk), `disk_used_bytes`, `disk_capacity_bytes`, `disk_hits` (number of read-backs from disk), `disk_evicted_objects` (objects lost to bucket eviction), and `offload_pending` (objects waiting to be written). With the disk tier off, the first four are 0.
 
-## C++ 接口
+## C++ API
 
-| 操作 | 说明 |
+| Operation | Description |
 |---|---|
-| `Put(key, value, options)` | 覆盖已有的值 |
-| `BatchPut(requests)` | 逐个写入，结果按请求顺序返回，一个失败不影响其余的 |
-| `Get(key)` | 返回值的一份拷贝 |
-| `GetInto(key, buffer)` | 拷进调用方的缓冲区，没有中间拷贝；缓冲区太小时返回 `kBufferTooSmall` |
-| `GetView(key)` | 返回指向存储内值的视图，不拷贝 |
-| `BatchGet(requests)` | 批量读取到各自的缓冲区 |
-| `Remove` / `RemoveByPrefix` / `RemoveAll` | 删除；被钉住的对象不会被删除 |
-| `Touch(key)` | 刷新 LRU 位置和租约，不读值 |
-| `SetHardPin(key, pinned)` | 钉住或解除钉住 |
-| `Query(key)` / `Read(replica, slices)` | 读的两半：查询副本位置，再从指定的副本读 |
-| `List(prefix, limit)` | 按 key 排序的对象信息列表；`ObjectInfo::in_memory` 和 `on_disk` 说明对象在哪一层 |
-| `Stats()` / `metrics()` | 统计快照与指标注册表 |
-| `EvictBytes(bytes)` | 立即驱逐 |
+| `Put(key, value, options)` | Overwrite an existing value |
+| `BatchPut(requests)` | Write one by one; results returned in request order, one failure does not affect the rest |
+| `Get(key)` | Return a copy of the value |
+| `GetInto(key, buffer)` | Copy into the caller's buffer with no intermediate copy; returns `kBufferTooSmall` if the buffer is too small |
+| `GetView(key)` | Return a view into the stored value, without copying |
+| `BatchGet(requests)` | Batch read into each buffer |
+| `Remove` / `RemoveByPrefix` / `RemoveAll` | Delete; pinned objects are not removed |
+| `Touch(key)` | Refresh LRU position and lease without reading the value |
+| `SetHardPin(key, pinned)` | Pin or unpin |
+| `Query(key)` / `Read(replica, slices)` | The two halves of a read: query replica locations, then read from a specified replica |
+| `List(prefix, limit)` | Object info list sorted by key; `ObjectInfo::in_memory` and `on_disk` say which tier the object is on |
+| `Stats()` / `metrics()` | Statistics snapshot and metrics registry |
+| `EvictBytes(bytes)` | Evict immediately |
 
-值的上限是一个分区的大小（默认 64 MiB），同时不能超过 4 GiB。空 key 返回 `kInvalidArgument`。开启磁盘层后，磁盘读写失败返回 `kIoError`；这类失败不会被忽略，也不会让进程崩溃。
+The value cap is one zone's size (64 MiB by default) and also cannot exceed 4 GiB. An empty key returns `kInvalidArgument`. With the disk tier enabled, disk read/write failures return `kIoError`; such failures are neither ignored nor allowed to crash the process.
 
-## 控制台
+## Console
 
-`GET /` 返回一个单页控制台，每两秒刷新一次：
+`GET /` returns a single-page console refreshed every two seconds:
 
-- **概览**：容量、已用内存、对象数、命中率、驱逐数量。
-- **磁盘层**：已用容量、磁盘上的对象数、磁盘命中次数；未开启时显示"关闭"。
-- **操作表格**：按键写入、读取、删除。
-- **对象表**：key、大小、副本数、存活时间、距上次访问的时间、是否被钉住，以及对象在内存、磁盘还是两处都有。
-- **Segment 表**：每个 segment 的容量、已用、最大可用块、单对象上限、是否使用大页。
-- **配置**：当前生效的全部参数。
+- **Overview**: capacity, used memory, object count, hit rate, eviction count.
+- **Disk tier**: used capacity, objects on disk, disk hits; shows "off" when disabled.
+- **Operations table**: write, read, and delete by key.
+- **Object table**: key, size, replica count, time alive, time since last access, whether pinned, and whether the object is in memory, on disk, or both.
+- **Segment table**: per-segment capacity, used, largest available block, per-object size cap, and whether huge pages are used.
+- **Configuration**: all currently effective parameters.
 
-页面由服务端直接提供（`/`、`/app.js`、`/style.css`），不需要额外的静态文件服务。
+The pages are served directly by the server (`/`, `/app.js`, `/style.css`); no separate static file server is needed.
 
-## 性能测试
+## Performance
 
-### 方法
+### Method
 
-`scripts/bench.sh` 运行下表的全部场景，每个场景先由全部线程把工作集写入，再运行 3 秒，读写各占一半，key 在工作集内均匀随机选取：
+`scripts/bench.sh` runs all scenarios in the tables below. For each scenario, all threads first write the working set, then run for 3 seconds with reads and writes split evenly and keys chosen uniformly at random within the working set:
 
 ```bash
 scripts/bench.sh build 3
 ```
 
-`kvstore_bench` 也可以单独运行，加 `--json` 输出一行 JSON，`scripts/bench_report.py` 把它转成表格的一行。与磁盘层有关的参数是 `--disk-path DIR`（开启磁盘层，写到 DIR 下）、`--disk-capacity SIZE` 和 `--cold-reads`（每个 key 先写盘，清空内存后各读一次）。例如：
+`kvstore_bench` can also be run on its own; add `--json` to output one line of JSON, and `scripts/bench_report.py` turns it into one row of the table. The disk-tier-related options are `--disk-path DIR` (enable the disk tier, writing under DIR), `--disk-capacity SIZE`, and `--cold-reads` (write every key to disk first, then clear memory and read each key once). For example:
 
 ```bash
 ./build/bin/kvstore_bench --threads 4 --value-size 1024 --keys 500000 --seconds 3 \
     --disk-path /tmp/kvstore-bench
 ```
 
-**测试环境**：AMD EPYC 9754（KVM 虚拟机），GCC 12.3，`-O3`。容器有 64 个逻辑 CPU，但 cgroup 限额为 16 个 CPU，所以线程数最多测到 16。存储为 1 GiB，工作集约 600 MB，全部命中，没有发生驱逐和错误。磁盘层写的是本机的临时目录。默认配置：1 个 segment、单副本、LRU、`free-ratio-first`。延迟是单次操作的 p50 和 p99，批量场景的延迟是每次批量调用的延迟。
+**Test environment**: AMD EPYC 9754 (KVM virtual machine), GCC 12.3, `-O3`. The container has 64 logical CPUs but a cgroup limit of 16 CPUs, so thread counts were tested only up to 16. Storage is 1 GiB, the working set about 600 MB, everything hits, and no eviction or errors occurred. The disk tier writes to a temporary directory on the local machine. Default configuration: 1 segment, single replica, LRU, `free-ratio-first`. Latencies are p50 and p99 of a single operation; for batch scenarios they are the latency of each batch call.
 
-### 结果
+### Results
 
-| 场景 | 说明 |
+| Scenario | Description |
 |---|---|
-| `value` | 128 B 到 256 KiB 四种值大小，1 到 16 个线程 |
-| `put-only` / `get-only` | 只写或只读 |
-| `batch` | 每次 `BatchPut` / `BatchGet` 调用包含 16 或 64 个 key |
-| `checksum` | 开启 CRC-32C |
-| `replicas=2x` | 每个对象两个副本，两个 segment |
-| `segments` | 4 个 segment |
-| `frequency` | 频率驱逐策略 |
+| `value` | Four value sizes from 128 B to 256 KiB, 1 to 16 threads |
+| `put-only` / `get-only` | Write only or read only |
+| `batch` | 16 or 64 keys per `BatchPut` / `BatchGet` call |
+| `checksum` | CRC-32C enabled |
+| `replicas=2x` | Two replicas per object, two segments |
+| `segments` | 4 segments |
+| `frequency` | Frequency eviction policy |
 
-| 场景 | 值 | 线程 | 总 ops/s | put ops/s | put MB/s | put p50/p99 µs | get ops/s | get MB/s | get p50/p99 µs | 命中率 | 驱逐 | 错误 |
+| Scenario | Value | Threads | Total ops/s | put ops/s | put MB/s | put p50/p99 µs | get ops/s | get MB/s | get p50/p99 µs | Hit rate | Evictions | Errors |
 |---|---|---:|---:|---:|---:|---|---:|---:|---|---:|---:|---:|
 | value | 128 B | 1 | 485,065 | 242,737 | 30 | 1.9 / 2.9 | 242,328 | 30 | 1.4 / 2.2 | 100.0% | 0 | 0 |
 | value | 128 B | 4 | 1,290,273 | 644,295 | 79 | 3.3 / 4.8 | 645,978 | 79 | 2.0 / 3.0 | 100.0% | 0 | 0 |
@@ -388,9 +390,9 @@ scripts/bench.sh build 3
 | segments | 1 KiB | 16 | 3,288,730 | 1,644,681 | 1,606 | 6.0 / 8.9 | 1,644,049 | 1,606 | 2.8 / 4.1 | 100.0% | 0 | 0 |
 | frequency | 1 KiB | 16 | 3,215,927 | 1,608,212 | 1,570 | 5.6 / 8.1 | 1,607,715 | 1,570 | 3.5 / 5.0 | 100.0% | 0 | 0 |
 
-磁盘层（与上表中 1 KiB 的 `value` 行参数相同，另外用 `--disk-path` 开启磁盘层）：
+Disk tier (same parameters as the 1 KiB `value` rows above, plus `--disk-path` to enable the disk tier):
 
-| 场景 | 值 | 线程 | 总 ops/s | put p50/p99 µs | get p50/p99 µs | 命中率 | 写入磁盘 | 未写磁盘 | 磁盘读 | 磁盘驱逐 | 错误 |
+| Scenario | Value | Threads | Total ops/s | put p50/p99 µs | get p50/p99 µs | Hit rate | Written to disk | Not written to disk | Disk reads | Disk evictions | Errors |
 |---|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|
 | disk | 1 KiB | 1 | 331,908 | 3.2 / 12.3 | 1.6 / 2.4 | 100.0% | 371,858 | 64,501 | 0 | 0 | 0 |
 | disk | 1 KiB | 4 | 972,784 | 4.6 / 15.6 | 2.1 / 3.1 | 100.0% | 337,571 | 961,165 | 0 | 0 | 0 |
@@ -399,82 +401,82 @@ scripts/bench.sh build 3
 | cold-read | 1 KiB | 4 | 695,428 | 0.0 / 0.0 | 5.2 / 9.6 | 100.0% | 0 | 0 | 400,000 | 0 | 0 |
 | cold-read | 1 KiB | 16 | 2,002,715 | 0.0 / 0.0 | 7.2 / 14.5 | 100.0% | 0 | 0 | 400,000 | 0 | 0 |
 
-`disk` 场景中每个对象在后台写一份到磁盘。"写入磁盘"是测量期间写完的记录数，"未写磁盘"是没有排进队列的 put 数，见下面"磁盘层的开销"。`cold-read` 场景先把 40 万个 key 逐个写到磁盘并清空内存，再把每个 key 读一次，所以 40 万次读全部由磁盘读回；它不以 3 秒为时长，而是读完即止。
+In the `disk` scenario every object gets one background copy written to disk. "Written to disk" is the number of records finished during the measurement, and "not written to disk" is the number of puts that were not queued; see "Disk tier overhead" below. The `cold-read` scenario first writes 400,000 keys one by one to disk and clears memory, then reads each key once, so all 400,000 reads are served from disk; rather than running for 3 seconds, it stops when the reads are done.
 
-### 解读
+### Interpretation
 
-- **吞吐随线程数增长**：1 KiB 的值从单线程的 44 万 ops/s 增长到 16 线程的 343 万 ops/s，p99 延迟保持在 8.1 µs 以内。
-- **读取比写入便宜**：只读时 16 线程达到 589 万 ops/s，约为只写时（228 万）的 2.6 倍。读取是查表加一次拷贝；写入还要分配内存、把值拷进副本、发布新的元数据。
-- **大值受内存带宽限制**：256 KiB 的值在 16 线程时读写合计约 124 GB/s，从 8 个线程到 16 个线程总吞吐只提高了约 60%。
-- **批量的收益有限**：每次调用包含 16 个 key 时总吞吐比单个操作高约 6%，包含 64 个时高约 8%，均摊到每个操作的延迟与单个操作相近。单个操作本身的开销已经很小，批量省下的只是调用层面的开销。
-- **校验和有成本**：开启 CRC-32C 后，16 KiB 值的吞吐比不开启时低约 22%，因为每次写入和读取都要把整个值再计算一遍。
-- **副本有成本，多个 segment 没有**：两个副本时每个值要分配两次、拷贝两次，总吞吐下降约 10%；4 个 segment 与默认的单 segment 相差约 4%，在下面给出的噪声范围之内。
-- **频率策略与 LRU 相近**：频率策略在读路径上多一次 Count-Min Sketch 更新，总吞吐低约 6%。
+- **Throughput scales with thread count**: with 1 KiB values, from 440,000 ops/s on a single thread to 3,430,000 ops/s on 16 threads, with p99 latency staying under 8.1 µs.
+- **Reads are cheaper than writes**: read-only reaches 5,890,000 ops/s on 16 threads, about 2.6× the write-only figure (2,280,000). A read is a table lookup plus one copy; a write also allocates memory, copies the value into replicas, and publishes new metadata.
+- **Large values are memory-bandwidth bound**: with 256 KiB values at 16 threads, reads plus writes total about 124 GB/s, and total throughput improves only about 60% from 8 to 16 threads.
+- **Batching gives limited gains**: 16 keys per call yields about 6% higher total throughput than individual operations, 64 keys about 8%, and per-operation latency amortized is close to a single operation. The overhead of a single operation is already small; batching only saves call-level overhead.
+- **Checksums have a cost**: with CRC-32C enabled, throughput for 16 KiB values is about 22% lower than without it, because every write and read recomputes the checksum over the entire value.
+- **Replicas have a cost, more segments do not**: with two replicas each value is allocated twice and copied twice, and total throughput drops about 10%; 4 segments differ from the default single segment by about 4%, within the noise range given below.
+- **Frequency policy is close to LRU**: the frequency policy adds one Count-Min Sketch update on the read path, and total throughput is about 6% lower.
 
-噪声水平：加入磁盘层之后，在同一台机器上把完整矩阵连续运行了两遍，各场景吞吐差异的中位数为 1.4%，90% 的场景在 4.3% 以内，最大为 9.6%（256 KiB、4 个线程）。上表取第一遍的结果，比较配置之间的差异时应以这个幅度为噪声下限。相隔较久的两次测量之间的差异更大：此前一次测量得到的 1 KiB、16 线程为 404 万 ops/s，比这次高 18%，而两次测量之间 Put 路径的改动，在关闭磁盘层时只是几个不成立的判断。
+Noise level: with the disk tier added, the full matrix was run twice in a row on the same machine; the median throughput difference across scenarios was 1.4%, 90% of scenarios were within 4.3%, and the maximum was 9.6% (256 KiB, 4 threads). The table above uses the first run; differences between configurations should be read with this magnitude as the noise floor. Runs separated by a longer interval differ more: an earlier measurement gave 4,040,000 ops/s for 1 KiB at 16 threads, 18% higher than this one, even though the Put path changes between the two measurements were only a few conditions that never held with the disk tier off.
 
-### 磁盘层的开销
+### Disk tier overhead
 
-`disk` 与 1 KiB 的 `value` 行相比：
+`disk` compared with the 1 KiB `value` rows:
 
-| 线程 | 关闭磁盘层 ops/s | 开启磁盘层 ops/s | 总吞吐变化 | put p50 / p99 µs（关闭 → 开启） | get p50 / p99 µs（关闭 → 开启） | 磁盘线程每秒写入的记录 | 没有磁盘副本的 put |
+| Threads | Disk tier off ops/s | Disk tier on ops/s | Total throughput change | put p50 / p99 µs (off → on) | get p50 / p99 µs (off → on) | Records written per second by the disk thread | Puts without a disk copy |
 |---:|---:|---:|---:|---|---|---:|---:|
 | 1 | 444,855 | 331,908 | −25% | 2.1 / 3.0 → 3.2 / 12.3 | 1.6 / 2.3 → 1.6 / 2.4 | 124,000 | 15% |
 | 4 | 1,098,799 | 972,784 | −12% | 4.1 / 6.2 → 4.6 / 15.6 | 2.3 / 3.2 → 2.1 / 3.1 | 113,000 | 74% |
 | 16 | 3,425,360 | 2,384,357 | −30% | 5.6 / 8.1 → 7.6 / 34.9 | 2.8 / 4.1 → 2.6 / 3.9 | 86,000 | 92% |
 
-- **Put 不等磁盘，读的延迟不受影响。** 用 `strace` 跟踪一个开启磁盘层的运行（40 万次 put），写盘的 `pwrite` 全部来自磁盘线程，客户端线程一次都没有。读的 p50 和 p99 与关闭磁盘层时相差不到 0.3 µs。
-- **代价在 Put 上。** Put 的 p50 增加约 1 到 2 µs，来自入队和为等待写盘的值预留内存。p99 上升到 12 到 35 µs，这部分开销没有再往下拆分到具体的原因。
-- **磁盘线程是瓶颈，跟不上时丢弃。** 这台机器上磁盘线程每秒写 86,000 到 124,000 条记录，每条约 1 KiB；每条记录要写三次（头部、值、key）并计算 CRC。Put 的速度是它的 1.8 到 20 倍，多出的 put 没有磁盘副本：单线程时约 15%，16 线程时约 92%。这样的对象被淘汰后读不回来。写入速度持续高于磁盘时，需要降低 put 的并发，或者接受只有一部分对象有磁盘副本。
-- **从磁盘读回。** `cold-read` 场景中，单线程每秒读回 410,000 个对象，p50 为 2.3 µs，p99 为 3.8 µs；16 线程每秒 200 万个，p50 为 7.2 µs。一次读回包括一次 `pread`、CRC 校验、在内存中分配副本和一次拷贝。
-- **这些数字不代表物理磁盘。** 记录写入后不久就被读回，数据在操作系统的页缓存里，没有测到磁盘的寻道时间。写盘没有调用 `fsync`，所以写的是页缓存。
-- **多线程读回时的分配器开销。** 被读回的对象都是新插入的，堆随之增长。用 `strace` 跟踪两个线程的 `cold-read` 运行（40 万个 key），读取阶段其中一个线程调用了 22,569 次 `mprotect`，另一个一次也没有：glibc 为非主线程的分配区按页增长，每次增长都要 `mprotect`，它独占进程的 mmap 锁。所以 2 个线程读回的吞吐（39 万 ops/s）与 1 个线程（41 万）相近，线程更多以后才继续上升。这是 glibc 在堆持续增长时的行为，与磁盘层无关；上表的混合读写场景里对象被反复覆盖，堆不增长，没有出现这个现象。
+- **Put does not wait for disk, and read latency is unaffected.** Tracing a run with the disk tier enabled (400,000 puts) with `strace` shows all `pwrite` calls for writes coming from the disk thread, none from client threads. Read p50 and p99 differ from the disk-tier-off case by less than 0.3 µs.
+- **The cost is on Put.** Put p50 rises by about 1 to 2 µs, from enqueueing and reserving memory for values waiting to be written. p99 rises to 12 to 35 µs; that overhead has not been broken down further into specific causes.
+- **The disk thread is the bottleneck and drops when it cannot keep up.** On this machine the disk thread writes 86,000 to 124,000 records per second, about 1 KiB each; each record takes three writes (header, value, key) plus CRC computation. Puts run 1.8 to 20 times faster, and the excess puts have no disk copy: about 15% with one thread, about 92% with 16. Such objects cannot be read back after eviction. If write speed persistently exceeds the disk, reduce put concurrency or accept that only some objects have a disk copy.
+- **Reading back from disk.** In the `cold-read` scenario, one thread reads back 410,000 objects per second with p50 of 2.3 µs and p99 of 3.8 µs; 16 threads reach 2,000,000 per second with p50 of 7.2 µs. One read-back consists of one `pread`, CRC verification, allocating a replica in memory, and one copy.
+- **These numbers do not represent a physical disk.** Records are read back soon after being written, so the data sits in the OS page cache and disk seek time was never measured. Writing does not call `fsync`, so what is written is the page cache.
+- **Allocator overhead on multithreaded read-back.** Objects read back are all newly inserted, so the heap grows. Tracing a two-thread `cold-read` run (400,000 keys) with `strace`, one thread called `mprotect` 22,569 times during the read phase and the other not once: glibc grows non-main-thread arenas page by page, and each growth calls `mprotect`, which holds the process-wide mmap lock exclusively. That is why read-back throughput with 2 threads (390,000 ops/s) is close to 1 thread (410,000), and only rises again with more threads. This is glibc behavior when the heap keeps growing and is unrelated to the disk tier; in the mixed read/write scenarios in the table above, objects are repeatedly overwritten, the heap does not grow, and this does not occur.
 
-### 分区分配器带来的变化
+### Impact of the zoned allocator
 
-只写、1 KiB 的值、500,000 个 key、1 GiB 的单个 segment，对比引入分区和线程亲和前后的 Put 吞吐：
+Write-only, 1 KiB values, 500,000 keys, one 1 GiB segment; Put throughput before and after introducing zones and thread affinity:
 
-| 线程 | 改前 put ops/s | 改后 put ops/s |
+| Threads | Put ops/s before | Put ops/s after |
 |---:|---:|---:|
 | 1 | 426,000 | 411,000 |
 | 4 | — | 928,000 |
 | 8 | 630,000 | 1,794,000 |
 | 16 | — | 2,276,000 |
 
-改前整个 segment 只有一把分配器锁，所有线程的写入都排在它上面，吞吐从 1 个线程到 8 个线程只提高了约 50%。改后每个线程有自己的起始分区，8 个线程时提高到了单线程的 4.4 倍。
+Before the change the whole segment had a single allocator lock and all threads' writes queued on it, so throughput improved only about 50% from 1 thread to 8 threads. After the change each thread has its own starting zone, reaching 4.4× the single-thread figure at 8 threads.
 
-改后的数字来自最终的代码：1、4、8 个线程各运行 3 次取中位数，16 个线程取自上面的 `put-only` 行。改前的数字是开发过程中用同样的参数做的单次测量，当时还没有把 Put 的统计单独拿出来，因此只用于说明趋势。单线程比改前略慢，是因为每次分配多了一层分区查找。
+The "after" numbers come from the final code: 1, 4, and 8 threads each ran 3 times with the median taken, and 16 threads comes from the `put-only` row above. The "before" numbers are single measurements made with the same parameters during development, before Put statistics were separated out, so they only illustrate the trend. One thread is slightly slower than before because each allocation adds a zone lookup.
 
-## 扩展为分布式
+## Extending to a distributed system
 
-把 kvstore 扩展到多台机器时，每一层都有一个明确的替换点：
+When extending kvstore to multiple machines, every layer has a well-defined replacement point:
 
-1. **`Segment`**：每个节点的 segment 注册到一个全局的目录里，`SegmentRegistry` 从目录读取所有节点的 segment，`SegmentState::host_id` 填真实的机器标识。上层的放置、分配和查询代码不变。
-2. **`TransferEngine`**：用 RDMA 或 TCP 实现 `Write`、`Read` 以及批量操作，`ReplicaDescriptor` 里的 `segment_id` 用来查出对端的地址，`offset` 是对端的偏移。`Query` 和 `Read` 已经分开，客户端可以自己完成 `Read`，不必经过服务端。
-3. **`ObjectTable`**：按 key 分片到各个节点，或者交给一个元数据服务。接口上的操作是按 key 的查找、插入、删除和按前缀的列举。
-4. **`Evictor`**：每个节点对自己的 segment 运行同一套逻辑。释放远端节点上的副本时，通过 `ReplicaDescriptor` 向该节点发起释放请求。
-5. **`Store`**：对外接口不变。`PutOptions::replica_count` 的语义也已经是"写到多少个不同的 segment"。
-6. **`StorageBackend`**：接口是追加一条记录、按位置读出、作废一条记录和按容量回收，桶文件放在本地目录。把桶文件放到共享文件系统、远端节点或对象存储上时，上层的冷索引、磁盘线程和提升逻辑都不用改。
+1. **`Segment`**: each node's segments register into a global directory, `SegmentRegistry` reads the segments of all nodes from the directory, and `SegmentState::host_id` is filled with a real machine identifier. Placement, allocation, and query code above are unchanged.
+2. **`TransferEngine`**: implement `Write`, `Read`, and the batch operations with RDMA or TCP; `segment_id` in `ReplicaDescriptor` is used to look up the peer's address, and `offset` is the peer's offset. `Query` and `Read` are already separated, so the client can do `Read` itself without going through the server.
+3. **`ObjectTable`**: shard by key across nodes, or hand it to a metadata service. The interface operations are lookup, insert, delete by key, and prefix listing.
+4. **`Evictor`**: each node runs the same logic against its own segments. When releasing a replica on a remote node, send a release request to that node via `ReplicaDescriptor`.
+5. **`Store`**: the external interface is unchanged. The semantics of `PutOptions::replica_count` are already "how many distinct segments to write to".
+6. **`StorageBackend`**: the interface is append a record, read by location, invalidate a record, and reclaim by capacity, with bucket files in a local directory. Moving bucket files to a shared filesystem, a remote node, or object storage leaves the cold index, disk thread, and promotion logic above unchanged.
 
-## 测试与代码规范
+## Tests and code style
 
 ```bash
 ./build/bin/kvstore_tests
 ```
 
-66 个单元测试，覆盖分配器（取整、分裂、合并、分区隔离、多线程）、三种放置策略、对象表、租约与驱逐的顺序、钉住、校验和、批量的顺序、多线程读写、HTTP 服务端、磁盘后端（记录格式、整桶淘汰、重启恢复、损坏检测），以及冷热分层（淘汰后从磁盘读回、覆盖和删除后不返回旧值、磁盘写满、重启恢复、并发读写一致性、关闭时写完队列）。测试里等待状态变化一律用带超时的轮询，没有固定时长的休眠。
+66 unit tests covering the allocator (rounding, splitting, coalescing, zone isolation, multithreading), the three placement policies, the object table, lease and eviction ordering, pinning, checksums, batch ordering, multithreaded reads and writes, the HTTP server, the disk backend (record format, whole-bucket eviction, restart recovery, corruption detection), and hot/cold tiering (read-back from disk after eviction, no stale value after overwrite or delete, disk full, restart recovery, concurrent read/write consistency, draining the queue on shutdown). Tests always wait for state changes with polling under a timeout; there are no fixed-duration sleeps.
 
-代码使用 `.clang-format`（基于 Google 风格）和 `.clang-tidy` 检查，编译时开启 `-Wall -Wextra -Wpedantic -Wshadow`。`.clang-tidy` 的注释里说明了被关掉的检查和原因。
+Code is checked with `.clang-format` (based on the Google style) and `.clang-tidy`, and compiled with `-Wall -Wextra -Wpedantic -Wshadow`. Comments in `.clang-tidy` explain which checks are disabled and why.
 
-## 已知限制
+## Known limitations
 
-- 单个对象不能大于一个分区（默认 64 MiB）。更大的对象需要调大 `--zone-bytes`，分区越大，线程之间争用同一把锁的机会越多。
-- 内存里的数据不持久：没有写前日志，也没有 `fsync`。进程正常关闭时，队列里等待写盘的对象会被写完；被强行杀死时，它们还没有磁盘副本，若已从内存淘汰，重启后就是未命中。
-- 磁盘层不保证每个对象都有磁盘副本。Put 的速度快于磁盘线程、等待写盘的字节数超过内存容量的 25%、或者队列里已有 65536 项时，这个对象不写盘，只计入 `kvstore_offload_dropped_total`。
-- 作废一条记录不会回收它的空间，空间要到整个桶被淘汰时才回收。磁盘层按桶淘汰，与 key 的冷热无关：磁盘写满时，最老的桶里即使有后来被读过的数据也会丢失。
-- 正在写入的桶不会被淘汰，所以磁盘用量可以超过 `disk_capacity`，最多超出一桶（默认 64 MiB）。打开的文件描述符数约为磁盘容量除以桶大小，默认是 256 个。
-- 作废标记由磁盘线程异步写入。进程在标记写入之前崩溃，重启后可能读到已经被覆盖或删除的旧值。受影响的只有崩溃时队列里还没处理到的 key；正常的关闭会先写完队列。
-- `Touch` 和 `SetHardPin` 只作用于内存里的对象，对只在磁盘上的 key 返回 false。
-- 内存不足时没有写入排队：Put 同步驱逐一次并重试，仍没有可释放的对象时返回 `kNoMemory`。
-- 没有加密和访问控制，HTTP 服务端应只在可信的网络里使用。
-- 控制台和 benchmark 的结果依赖机器和配置，上面的数字是在 16 个 CPU 的限额下测得的。控制台的磁盘层显示只核对过 `/api/stats` 返回的字段，没有在浏览器里验证过。
+- A single object cannot exceed one zone (64 MiB by default). Larger objects require raising `--zone-bytes`, and the larger the zone, the more often threads contend for the same lock.
+- In-memory data is not durable: there is no write-ahead log and no `fsync`. On a clean shutdown, objects waiting in the queue to be written are flushed; on a forced kill they have no disk copy yet, and if they were already evicted from memory they are misses after restart.
+- The disk tier does not guarantee a disk copy for every object. An object is not written to disk — and only counted in `kvstore_offload_dropped_total` — when puts outpace the disk thread, when bytes waiting to be written exceed 25% of memory capacity, or when the queue already holds 65536 entries.
+- Invalidating a record does not reclaim its space; that happens only when the whole bucket is evicted. The disk tier evicts by bucket regardless of key hotness: when the disk fills up, even data read later in the oldest bucket is lost.
+- The bucket currently being written is never evicted, so disk usage can exceed `disk_capacity` by at most one bucket (64 MiB by default). The number of open file descriptors is roughly disk capacity divided by bucket size, 256 by default.
+- Invalidation marks are written asynchronously by the disk thread. If the process crashes before the mark is written, an old value that was already overwritten or deleted may be read back after restart. Only keys not yet processed in the queue at crash time are affected; a clean shutdown drains the queue first.
+- `Touch` and `SetHardPin` only apply to objects in memory and return false for keys that exist only on disk.
+- There is no write queueing when memory is low: Put performs one synchronous eviction and retries, and returns `kNoMemory` if nothing can be released.
+- There is no encryption or access control; the HTTP server should be used only on a trusted network.
+- Console and benchmark results depend on the machine and configuration; the numbers above were measured under a 16-CPU limit. The console's disk-tier display has only been checked against the fields returned by `/api/stats`, not verified in a browser.
