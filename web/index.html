@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KV Store Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo">KV</span>
+      <div>
+        <h1>KV Store</h1>
+        <div class="sub" id="subtitle">正在连接…</div>
+      </div>
+    </div>
+    <div class="status">
+      <span class="pill" id="status-pill">connecting</span>
+      <span class="mono" id="uptime">–</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="cards">
+      <div class="card">
+        <div class="label">对象数</div>
+        <div class="value" id="kpi-objects">–</div>
+        <div class="hint" id="kpi-logical"></div>
+      </div>
+      <div class="card">
+        <div class="label">内存占用</div>
+        <div class="value" id="kpi-memory">–</div>
+        <div class="bar"><div class="bar-fill" id="kpi-memory-bar"></div></div>
+        <div class="hint" id="kpi-memory-detail"></div>
+      </div>
+      <div class="card">
+        <div class="label">磁盘缓冲层</div>
+        <div class="value" id="kpi-disk">–</div>
+        <div class="bar"><div class="bar-fill" id="kpi-disk-bar"></div></div>
+        <div class="hint" id="kpi-disk-detail"></div>
+      </div>
+      <div class="card">
+        <div class="label">命中率</div>
+        <div class="value" id="kpi-hit">–</div>
+        <div class="hint" id="kpi-hits"></div>
+      </div>
+      <div class="card">
+        <div class="label">吞吐</div>
+        <div class="value" id="kpi-ops">–</div>
+        <div class="hint" id="kpi-bytes"></div>
+      </div>
+      <div class="card">
+        <div class="label">延迟 p50 / p99</div>
+        <div class="value" id="kpi-latency">–</div>
+        <div class="hint" id="kpi-latency-detail"></div>
+      </div>
+      <div class="card">
+        <div class="label">已驱逐对象</div>
+        <div class="value" id="kpi-evicted">–</div>
+        <div class="hint" id="kpi-evicted-detail"></div>
+      </div>
+    </section>
+
+    <section class="charts">
+      <div class="chart"><h2>吞吐 (ops/s)</h2><canvas id="chart-ops"></canvas></div>
+      <div class="chart"><h2>延迟 (µs)</h2><canvas id="chart-latency"></canvas></div>
+      <div class="chart"><h2>内存占用 (%)</h2><canvas id="chart-memory"></canvas></div>
+      <div class="chart"><h2>驱逐 (对象/s)</h2><canvas id="chart-evict"></canvas></div>
+    </section>
+
+    <section class="row">
+      <div class="panel">
+        <h2>内存段 <button id="btn-evict" class="small">立即驱逐 10%</button></h2>
+        <div class="table-wrap">
+          <table id="segments-table">
+            <thead><tr><th>ID</th><th>名称</th><th>主机</th><th>已用 / 容量</th><th>占用</th><th>最大空闲块</th><th>单对象上限</th><th>大页</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>配置</h2>
+        <dl id="config"></dl>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>对象浏览</h2>
+      <div class="toolbar">
+        <input id="prefix" placeholder="key 前缀，留空显示全部">
+        <button id="btn-refresh">刷新</button>
+        <span class="hint" id="object-count"></span>
+      </div>
+      <div class="table-wrap">
+        <table id="objects-table">
+          <thead><tr><th>Key</th><th>位置</th><th>大小</th><th>副本</th><th>创建于</th><th>距上次访问</th><th>租约</th><th>固定</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>写入 / 读取</h2>
+      <form id="put-form" class="inline">
+        <input id="put-key" placeholder="key" required>
+        <input id="put-value" placeholder="value" required>
+        <button type="submit">PUT</button>
+        <span class="hint" id="put-result"></span>
+      </form>
+      <form id="get-form" class="inline">
+        <input id="get-key" placeholder="key" required>
+        <button type="submit">GET</button>
+        <button type="button" id="btn-delete" class="danger">DELETE</button>
+        <span class="hint" id="get-result"></span>
+      </form>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

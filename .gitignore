@@ -1,0 +1,14 @@
+# Crash dumps written next to the binaries when a test run dies.
+core
+core.*
+
+# Build outputs (CMake/Ninja, verification builds).
+build*/
+
+# Python / tooling caches.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS metadata.
+.DS_Store
